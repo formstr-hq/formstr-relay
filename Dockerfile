@@ -32,6 +32,15 @@ RUN apk add --no-cache --update git
 
 ADD resources /app/resources
 
+# Formstr production overrides committed in deploy/nostream-staging. Bake them
+# into the image so the deployer does not need to carry override files in its
+# env bundle. The staging settings/landing are layered over the repo-root
+# resources so admin/invoice pages remain in the image.
+RUN mkdir -p /home/node/.nostr && chown node:node /home/node/.nostr
+COPY --chown=node:node deploy/nostream-staging/settings.yaml /home/node/.nostr/settings.yaml
+COPY deploy/nostream-staging/resources/index.html /app/resources/index.html
+COPY deploy/nostream-staging/resources/css/ /app/resources/css/
+
 COPY --from=build /build/dist .
 COPY --from=build /build/package.json /build/pnpm-lock.yaml ./
 COPY --from=build /build/patches ./patches

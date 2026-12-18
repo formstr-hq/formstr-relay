@@ -1,0 +1,71 @@
+name: Publish relay image
+
+# Dedicated image publish job, independent of the test-heavy Checks workflow.
+# Tags:
+#   push to main     -> main + sha-<full>
+#   push to dev      -> stg  + sha-<full>
+#   workflow_dispatch -> stg + sha-<full>
+#
+# Image: ghcr.io/formstr-hq/formstr-relay
+
+on:
+  push:
+    branches: [main, dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: publish-relay-image
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Build and push ghcr.io/formstr-hq/formstr-relay
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compute image tags
+        id: tags
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY}"
+          tags="${image}:sha-${GITHUB_SHA}"
+          if [ "${GITHUB_EVENT_NAME}" = "push" ] && [ "${GITHUB_REF}" = "refs/heads/main" ]; then
+            tags="${tags}"$'\n'"${image}:main"
+          else
+            # dev push or workflow_dispatch
+            tags="${tags}"$'\n'"${image}:stg"
+          fi
+          {
+            echo 'tags<<EOF'
+            printf '%s\n' "${tags}"
+            echo 'EOF'
+          } >> "${GITHUB_OUTPUT}"
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          tags: ${{ steps.tags.outputs.tags }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ github.sha }}
+          cache-from: type=gha,scope=formstr-relay
+          cache-to: type=gha,mode=max,scope=formstr-relay
