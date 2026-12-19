@@ -1,6 +1,11 @@
 import express, { Router } from 'express'
 
 import { nodeinfo21Handler, nodeinfoHandler } from '../handlers/request-handlers/nodeinfo-handler'
+import { getMasterDbClient } from '../database/client'
+import { registry } from '../notifications/registry'
+import { mailsterProvider } from '../notifications/nail'
+import { notificationRoutes } from '../notifications/routes'
+import { SubscriptionService } from '../notifications/subscriptions'
 import adminRouter from './admin'
 import admissionRouter from './admissions'
 import callbacksRouter from './callbacks'
@@ -38,5 +43,10 @@ router.use('/moderation', moderationRouter)
 router.use('/invoices', rateLimiterMiddleware, invoiceRouter)
 router.use('/admissions', rateLimiterMiddleware, admissionRouter)
 router.use('/callbacks', rateLimiterMiddleware, callbacksRouter)
+
+if (process.env.NOTIFICATIONS_ENABLED === 'true') {
+  const subscriptions = new SubscriptionService(getMasterDbClient(), registry, mailsterProvider())
+  router.use('/api/notifications', notificationRoutes(subscriptions))
+}
 
 export default router

@@ -66,6 +66,10 @@ NIPs with a relay-specific implementation are listed here.
 - [x] NIP-62: Request to Vanish
 - [x] NIP-65: Relay List Metadata
 
+### Optional email notifications
+
+[Configure the notification API and worker](docs/notifications.md) to send Formstr response alerts through Nail. Both features are disabled by default.
+
 ## Requirements
 
 ### Standalone setup
