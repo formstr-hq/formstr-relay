@@ -2,6 +2,7 @@
   "$schema": "https://unpkg.com/knip@2/schema.json",
   "entry": [
     "src/index.ts!",
+    "src/notification-worker.ts!",
     "src/import-events.ts!",
     "src/cli/index.ts!",
     "src/scripts/benchmark-queries.ts!",

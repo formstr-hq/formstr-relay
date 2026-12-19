@@ -4,6 +4,10 @@ services:
     container_name: nostream
     environment:
       SECRET: ${SECRET}
+      NOTIFICATIONS_ENABLED: ${NOTIFICATIONS_ENABLED:-false}
+      NOTIFICATION_CORS_ORIGIN: ${NOTIFICATION_CORS_ORIGIN:-}
+      NAIL_MAIL_SERVICE_URL: ${NAIL_MAIL_SERVICE_URL:-}
+      NAIL_MAIL_SERVICE_KEY: ${NAIL_MAIL_SERVICE_KEY:-}
       RELAY_PORT: 8008
       # Master
       NOSTR_CONFIG_DIR: /home/node/.nostr
@@ -84,6 +88,39 @@ services:
     networks:
       default:
         ipv4_address: 10.10.10.2
+
+  notification-worker:
+    profiles: ["notifications"]
+    build: .
+    command: ["node", "src/notification-worker.js"]
+    restart: on-failure
+    stop_grace_period: 45s
+    depends_on:
+      nostream-migrate:
+        condition: service_completed_successfully
+    environment:
+      DB_HOST: nostream-db
+      DB_PORT: 5432
+      DB_NAME: nostr_ts_relay
+      DB_USER: nostr_ts_relay
+      DB_PASSWORD: nostr_ts_relay
+      DB_ACQUIRE_CONNECTION_TIMEOUT: 10000
+      NOTIFICATIONS_ENABLED: ${NOTIFICATIONS_ENABLED:-false}
+      NOTIFICATION_WORKER_ENABLED: ${NOTIFICATION_WORKER_ENABLED:-false}
+      NOTIFICATION_CONCURRENCY: ${NOTIFICATION_CONCURRENCY:-5}
+      NOTIFICATION_MAX_ATTEMPTS: ${NOTIFICATION_MAX_ATTEMPTS:-5}
+      FORMSTR_FRONTEND_URL: ${FORMSTR_FRONTEND_URL:-https://formstr.app}
+      NAIL_MAIL_SERVICE_URL: ${NAIL_MAIL_SERVICE_URL:-}
+      NAIL_MAIL_SERVICE_KEY: ${NAIL_MAIL_SERVICE_KEY:-}
+      NAIL_API_URL: ${NAIL_API_URL:-}
+      NAIL_API_KEY: ${NAIL_API_KEY:-}
+      NAIL_FROM_ADDRESS: ${NAIL_FROM_ADDRESS:-}
+    healthcheck:
+      test: ["CMD", "node", "-e", "process.exit(Date.now()-Number(require('fs').readFileSync('/tmp/notification-worker-health')) < 45000 ? 0 : 1)"]
+      interval: 15s
+      start_period: 30s
+      timeout: 5s
+      retries: 3
 
   nostream-db:
     image: postgres:15

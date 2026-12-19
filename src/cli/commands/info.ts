@@ -1,5 +1,5 @@
 import fs from 'fs'
-import knex from 'knex'
+import { Client } from 'pg'
 
 import packageJson from '../../../package.json'
 import { loadMergedSettings } from '../utils/config'
@@ -25,34 +25,27 @@ type I2PGuidancePayload = {
 }
 
 const getEventCount = async (): Promise<number | null> => {
-  const db = knex({
-    client: 'pg',
-    connection: process.env.DB_URI
-      ? process.env.DB_URI
-      : {
-          host: process.env.DB_HOST,
-          port: Number(process.env.DB_PORT),
-          user: process.env.DB_USER,
-          password: process.env.DB_PASSWORD,
-          database: process.env.DB_NAME,
-        },
-    pool: {
-      min: 0,
-      max: 1,
-      idleTimeoutMillis: 1000,
-      acquireTimeoutMillis: 1000,
-      propagateCreateError: false,
-    },
-    acquireConnectionTimeout: 1000,
-  } as any)
-
+  // Own this one-off connection so we can close it even if authentication fails
+  // before a pool would receive the client.
+  const connection = process.env.DB_URI
+    ? { connectionString: process.env.DB_URI }
+    : {
+        host: process.env.DB_HOST,
+        port: Number(process.env.DB_PORT),
+        user: process.env.DB_USER,
+        password: process.env.DB_PASSWORD,
+        database: process.env.DB_NAME,
+      }
+  let db: Client | undefined
   try {
-    const result = await db('events').whereNull('deleted_at').count<{ count: string | number }>('* as count').first()
-    return Number(result?.count ?? 0)
+    db = new Client({ ...connection, connectionTimeoutMillis: 1000, query_timeout: 1000 })
+    await db.connect()
+    const result = await db.query<{ count: string }>('SELECT count(*) FROM events WHERE deleted_at IS NULL')
+    return Number(result.rows[0].count)
   } catch {
     return null
   } finally {
-    await db.destroy()
+    await db?.end()
   }
 }
 

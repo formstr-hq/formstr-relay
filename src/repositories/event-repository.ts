@@ -12,6 +12,7 @@ import {
   prop,
   propSatisfies,
 } from 'ramda'
+import { needsOutbox, withOutbox } from '../notifications/outbox'
 import { Settings } from '../@types/settings'
 
 import {
@@ -60,6 +61,7 @@ export class EventRepository implements IEventRepository {
     private readonly masterDbClient: DatabaseClient,
     private readonly readReplicaDbClient: DatabaseClient,
     private readonly settings?: () => Settings,
+    private readonly notificationKinds?: ReadonlySet<number>,
   ) {}
 
   public findByFilters(filters: SubscriptionFilter[]): IQueryResult<DBEvent[]> {
@@ -304,8 +306,18 @@ export class EventRepository implements IEventRepository {
     builder.whereRaw('"events"."event_id" = ANY(ARRAY(?))', [matches])
   }
 
+  private writeFailure(events: Event[]): () => number {
+    return () => {
+      // A rolled-back outbox write must never be acknowledged as a duplicate.
+      if (needsOutbox(events, this.notificationKinds)) {
+        throw new Error('Event and notification handoff could not be persisted')
+      }
+      return 0
+    }
+  }
+
   public async create(event: Event): Promise<number> {
-    return this.insert(event).then(prop('rowCount') as () => number, () => 0)
+    return this.insert(event).then(prop('rowCount') as () => number, this.writeFailure([event]))
   }
 
   public async createMany(events: Event[]): Promise<number> {
@@ -315,11 +327,11 @@ export class EventRepository implements IEventRepository {
 
     const rows = events.map((event) => this.toInsertRow(event))
 
-    return this.masterDbClient('events')
-      .insert(rows)
-      .onConflict()
-      .ignore()
-      .then(prop('rowCount') as () => number, () => 0)
+    const write = this.masterDbClient('events').insert(rows).onConflict().ignore()
+    return withOutbox(this.masterDbClient, write, events, this.notificationKinds).then(
+      prop('rowCount') as () => number,
+      this.writeFailure(events),
+    )
   }
 
   private toInsertRow(event: Event) {
@@ -359,7 +371,8 @@ export class EventRepository implements IEventRepository {
     logger('inserting event: %o', event)
     const row = this.toInsertRow(event)
 
-    return this.masterDbClient('events').insert(row).onConflict().ignore()
+    const write = this.masterDbClient('events').insert(row).onConflict().ignore()
+    return withOutbox(this.masterDbClient, write, [event], this.notificationKinds)
   }
 
   public upsert(event: Event): Promise<number> {
@@ -367,7 +380,7 @@ export class EventRepository implements IEventRepository {
 
     const row = this.toUpsertRow(event)
 
-    const query = this.masterDbClient('events')
+    const write = this.masterDbClient('events')
       .insert(row)
       // NIP-16: Replaceable Events
       // NIP-33: Parameterized Replaceable Events
@@ -387,6 +400,7 @@ export class EventRepository implements IEventRepository {
         })
       })
 
+    const query = withOutbox(this.masterDbClient, write, [event], this.notificationKinds)
     return {
       then: <T1, T2>(
         onfulfilled: (value: number) => T1 | PromiseLike<T1>,
@@ -404,7 +418,7 @@ export class EventRepository implements IEventRepository {
 
     const rows = events.map((event) => this.toUpsertRow(event))
 
-    return this.masterDbClient('events')
+    const write = this.masterDbClient('events')
       .insert(rows)
       .onConflict(
         this.masterDbClient.raw(
@@ -423,7 +437,10 @@ export class EventRepository implements IEventRepository {
       .whereRaw(
         '("events"."event_created_at" < "excluded"."event_created_at" or ("events"."event_created_at" = "excluded"."event_created_at" and "events"."event_id" > "excluded"."event_id"))',
       )
-      .then(prop('rowCount') as () => number, () => 0)
+    return withOutbox(this.masterDbClient, write, events, this.notificationKinds).then(
+      prop('rowCount') as () => number,
+      this.writeFailure(events),
+    )
   }
 
   private toUpsertRow(event: Event) {

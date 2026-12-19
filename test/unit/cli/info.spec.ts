@@ -1,4 +1,5 @@
 import { expect } from 'chai'
+import { Client } from 'pg'
 import fs from 'fs'
 import path from 'path'
 import sinon from 'sinon'
@@ -29,6 +30,18 @@ describe('runInfo', () => {
     stdout = ''
     stderr = ''
     sinon.restore()
+  })
+
+  it('closes the PostgreSQL client when authentication fails and still reports relay info', async () => {
+    sinon.stub(processUtils, 'runCommandWithOutput').resolves({ ok: false, reason: 'not-found', stdout: '', stderr: '' })
+    sinon.stub(Client.prototype, 'connect').rejects(new Error('authentication failed'))
+    const end = sinon.stub(Client.prototype, 'end').resolves()
+
+    const code = await infoCommand.runInfo({ json: true })
+
+    expect(code).to.equal(0)
+    expect(JSON.parse(stdout)).to.have.nested.property('runtime.eventCount', null)
+    sinon.assert.calledOnce(end)
   })
 
   it('outputs valid JSON when docker is not installed (ENOENT)', async () => {
